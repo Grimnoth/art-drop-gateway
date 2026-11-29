@@ -73,11 +73,23 @@ test("only an approved clip loads next to the still, and the next pirate clears 
   assert.equal(g.node("dimg").src, "/full/00001/combined.png");
   assert.equal(g.node("danimation").hidden, false);
   assert.equal(g.node("dvideo").src, "/animation/00001.mp4");
+  assert.equal(g.node("dvideo-download").hidden, false);
+  assert.equal(g.node("dvideo-download").href, "/animation/00001.mp4?download=1");
+  assert.equal(g.node("ddownload").href, "/full/00001/combined.png?download=1");
   assert.deepEqual(calls, [["/animation/00001.mp4", "HEAD"]]);
   await g.run('openDetail("00002")');
   assert.equal(g.node("danimation").hidden, true);
   assert.equal(g.node("dvideo").src, undefined);
+  assert.equal(g.node("dvideo-download").hidden, true);
+  assert.equal(g.node("dvideo-download").getAttribute("href"), null);
   assert.equal(g.node("dimg").src, "/full/00002/combined.png");
+});
+
+test("the animation control is an accessible download distinct from the PNG", () => {
+  const link = html.match(/<a id="dvideo-download"[^>]*>/)?.[0];
+  assert.match(link, /\sdownload(?:\s|>)/);
+  assert.match(link, /aria-label="Download animation \(MP4\)"/);
+  assert.match(link, /\shidden(?:\s|>)/);
 });
 
 test("approved living photos request muted inline autoplay and keep controls", () => {

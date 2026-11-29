@@ -29,6 +29,10 @@ body.viewer .review-only{display:none!important}
 #trait-done{display:none}
 .download-icon{display:inline-flex;position:relative;align-items:center;justify-content:center;min-width:44px;min-height:44px;background:#26282f;color:var(--text);border:1px solid var(--line);border-radius:7px;text-decoration:none;font-size:24px;line-height:1}
 .download-icon::after{content:"";position:absolute;bottom:9px;width:14px;height:3px;border:1px solid currentColor;border-top:0}
+#dvideo-download[hidden]{display:none}
+#dvideo-download{gap:5px;padding:0 8px;font-size:13px;font-weight:600}
+#dvideo-download span{font-size:21px}
+#dvideo-download::after{content:none}
 .download-icon:hover{border-color:var(--dim)}
 .download-icon:focus-visible,.tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button.primary{background:var(--ok);border-color:var(--ok);color:#0b1a12;font-weight:600}
@@ -240,7 +244,7 @@ body.artist .fl,body.artist #good,body.artist #fixbtn,body.artist #reasons,body.
  </div>
 </main>
 <div id="detail" role="dialog" aria-labelledby="dtitle"><div class="dwrap">
- <div class="detailbar"><h2 id="dtitle"></h2><div class="row"><button id="dprev" aria-label="Previous artwork">&larr;</button><button id="dnext" aria-label="Next artwork">&rarr;</button><a id="ddownload" download class="download-icon" aria-label="Download full-resolution PNG" title="Download full-resolution PNG"><span aria-hidden="true">↓</span></a><button id="dclose">Close</button></div></div>
+ <div class="detailbar"><h2 id="dtitle"></h2><div class="row"><button id="dprev" aria-label="Previous artwork">&larr;</button><button id="dnext" aria-label="Next artwork">&rarr;</button><a id="ddownload" download class="download-icon" aria-label="Download full-resolution PNG" title="Download full-resolution PNG"><span aria-hidden="true">↓</span></a><a id="dvideo-download" download hidden class="download-icon" aria-label="Download animation (MP4)" title="Download animation (MP4)"><span aria-hidden="true">↓</span>MP4</a><button id="dclose">Close</button></div></div>
  <details id="bcompare" class="review-only" hidden>
   <summary>Compare backgrounds</summary>
   <div class="row"><button id="bview">Show combined images</button></div>
@@ -642,6 +646,9 @@ let detailAnimationRequest=0;
 function clearDetailAnimation(){
  detailAnimationRequest++;
  $("danimation").hidden=true;
+ const download=$("dvideo-download");
+ download.hidden=true;
+ download.removeAttribute("href");
  const video=$("dvideo");
  if(video.getAttribute("src")){
   video.pause();video.removeAttribute("src");video.load();
@@ -655,6 +662,9 @@ async function loadDetailAnimation(id){
   if(!response.ok||request!==detailAnimationRequest)return;
   $("dvideo").poster=fullUrl(byId[id],"combined");
   $("dvideo").src=path;
+  const download=$("dvideo-download");
+  download.href=path+"?download=1";
+  download.hidden=false;
   $("danimation").hidden=false;
  }catch{
   // The still and its viewer tools work even when the video check is unavailable.

@@ -146,6 +146,22 @@ try {
     assert.equal(replaced.status, 200);
     assert.deepEqual(Buffer.from(await replaced.arrayBuffer()), bytes);
   });
+  await test("approved animations download as MP4 attachments behind the same password", async () => {
+    const path = "/animation/00001.mp4", bytes = readFileSync(fakeVideo);
+    assert.equal((await get(path + "?download=1")).status, 401);
+    assert.equal((await get("/animation/00002.mp4?download=1", ada)).status, 404);
+    const inline = await get(path, ada, { method: "HEAD" });
+    assert.equal(inline.headers.get("content-disposition"), null);
+    const download = await get(path + "?download=1", ada);
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get("content-type"), "video/mp4");
+    assert.equal(download.headers.get("content-disposition"), 'attachment; filename="00001__animation.mp4"');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    const range = await get(path + "?download=1", ada, { headers: { Range: "bytes=10-19" } });
+    assert.equal(range.status, 206);
+    assert.equal(range.headers.get("content-disposition"), 'attachment; filename="00001__animation.mp4"');
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(10, 20));
+  });
   await test("a release options page is available only behind the password gate", async () => {
     const path = "/options/synthetic-release";
     assert.equal((await get(path)).status, 401);
