@@ -50,7 +50,7 @@ async function object(req, env, key, type, additionalHeaders = {}) {
 
 // Only signed-off clips are uploaded under this key. The password gate
 // applies to both the availability check and every media request.
-async function approvedVideo(req, bucket, id) {
+async function approvedVideo(req, bucket, id, downloadHeaders) {
   const key = `${APPROVED_VIDEO_PREFIX}${id}.mp4`;
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("Range") || "");
   const head = req.method === "HEAD";
@@ -87,6 +87,7 @@ async function approvedVideo(req, bucket, id) {
     "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex",
     ETag: obj.httpEtag,
+    ...downloadHeaders,
   };
   if (bounds) headers["Content-Range"] = `bytes ${bounds.offset}-${bounds.end}/${obj.size}`;
   return new Response(head ? null : obj.body, { status: bounds ? 206 : 200, headers });
@@ -106,10 +107,14 @@ async function approvedVideoIds(bucket) {
   return ids;
 }
 
-function pngDownload(url, id, kind) {
+function attachment(url, filename) {
   return url.searchParams.get("download") === "1"
-    ? { "Content-Disposition": `attachment; filename="${id}__${kind}.png"` }
+    ? { "Content-Disposition": `attachment; filename="${filename}"` }
     : {};
+}
+
+function pngDownload(url, id, kind) {
+  return attachment(url, `${id}__${kind}.png`);
 }
 
 const VERDICTS_SQL = `SELECT id, json_group_object(by_name, json_object('id', id, 'by', by_name, 'verdict', verdict, 'reasons', json(reasons), 'note', note, 'art_version', art_version, 'at', at)) AS people
@@ -271,7 +276,8 @@ export default {
       }
       const video = ANIMATION.exec(path);
       if (video && (req.method === "GET" || req.method === "HEAD")) {
-        return await approvedVideo(req, env.ART, video[1]);
+        const id = video[1];
+        return await approvedVideo(req, env.ART, id, attachment(url, `${id}__animation.mp4`));
       }
       if (req.method !== "GET") return text("not found", 404);
       if (path === "/") {
