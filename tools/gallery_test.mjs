@@ -11,7 +11,7 @@ try { reviewState = await import("./review-state.mjs"); } catch (e) {
   if (e.code !== "ERR_MODULE_NOT_FOUND") throw e;
 }
 
-function gallery({ failSave = false, data, settings = {}, search = "", backgroundResponse, animationResponse = async () => ({ ok: false }) } = {}) {
+function gallery({ failSave = false, data, settings = {}, search = "", backgroundResponse, observer, animationResponse = async () => ({ ok: false }) } = {}) {
   const nodes = new Map(), writes = [];
   let saved = JSON.stringify(settings);
   const node = (id) => {
@@ -21,7 +21,7 @@ function gallery({ failSave = false, data, settings = {}, search = "", backgroun
         setAttribute(name, value) { this[name] = value; },
         getAttribute(name) { return this[name] ?? null; },
         removeAttribute(name) { delete this[name]; },
-        pause() {}, load() {},
+        pause() {}, load() {}, querySelectorAll() { return []; },
         insertAdjacentHTML(_position, content) { this.innerHTML = (this.innerHTML ?? "") + content; },
         classList: { add: (...s) => s.forEach((x) => classes.add(x)), remove: (s) => classes.delete(s), contains: (s) => classes.has(s),
           toggle: (s, force) => force ? classes.add(s) : classes.delete(s) } });
@@ -31,7 +31,7 @@ function gallery({ failSave = false, data, settings = {}, search = "", backgroun
   const context = vm.createContext({ ...reviewState, URLSearchParams, location: { search, hash: "" },
     document: { getElementById: node, querySelector: () => null, body: node("body") },
     localStorage: { getItem: () => saved, setItem: (_key, value) => { saved = value; } },
-    matchMedia: () => ({ matches: false }), scrollTo() {}, setTimeout() {},
+    IntersectionObserver: observer, matchMedia: () => ({ matches: false }), scrollTo() {}, setTimeout() {},
     fetch: async (path, options) => {
       if (path === "/data") return { json: async () => ({ review_enabled: true, ...data }) };
       if (path.startsWith("/animation/")) return animationResponse(path, options);
@@ -113,6 +113,66 @@ test("Animated is a direct counted trait backed by live videos and combines with
   assert.match(g.node("dtraitchips").innerHTML, /data-tk="Animated" data-tv="Yes"/);
   await g.run('openDetail("00001")');
   assert.doesNotMatch(g.node("dtraitchips").innerHTML, /data-tk="Animated"/);
+});
+
+test("only the selected Animated facet renders approved inline videos", async () => {
+  const g = gallery({data: {...deliveryData, review_enabled:false, animated_ids:["00002"]}});
+  await g.run("init()");
+  const markup=()=>g.node("grid").innerHTML;
+  assert.doesNotMatch(markup(), /<video /);
+  g.run('setTraits({Animated:"Yes"})');
+  const video=markup().match(/<video [^>]*>/)?.[0];
+  assert.match(video, /data-src="\/animation\/00002[.]mp4"/);
+  assert.doesNotMatch(video, /\ssrc=/);
+  for(const mode of ["autoplay","muted","playsinline","loop"])
+    assert.match(video,new RegExp(`\\s${mode}(?:\\s|>)`));
+  assert.doesNotMatch(markup(), /\/animation\/00001[.]mp4/);
+  g.node("view").value="character";
+  g.run("render()");
+  assert.doesNotMatch(markup(), /<video /);
+  g.node("view").value="combined";
+  g.run("render()");
+  assert.match(markup(), /<video /);
+  g.run('setTraits({})');
+  assert.doesNotMatch(markup(), /<video /);
+});
+
+test("inline videos start in view, pause offscreen, and unload when leaving Animated", async () => {
+  let observer;
+  class ViewportObserver {
+    constructor(callback) { this.callback=callback; observer=this; }
+    observe(video) { this.video=video; }
+    disconnect() { this.disconnected=true; }
+    visibility(inView) { this.callback([{target:this.video,isIntersecting:inView}]); }
+  }
+  const g=gallery({
+    data:{...deliveryData, review_enabled:false, animated_ids:["00002"]},
+    observer:ViewportObserver,
+  });
+  await g.run("init()");
+  const video=g.node("inline-test");
+  video.dataset.src="/animation/00002.mp4";
+  let plays=0, pauses=0, resets=0;
+  video.play=async()=>{plays++};
+  video.pause=()=>{pauses++};
+  video.load=()=>{resets++};
+  const grid=g.node("grid");
+  grid.querySelectorAll=()=>grid.innerHTML.includes("<video ")?[video]:[];
+  g.run('setTraits({Animated:"Yes"})');
+  assert.equal(video.src,undefined);
+  observer.visibility(true);
+  assert.equal(video.src,video.dataset.src);
+  assert.equal(plays,1);
+  observer.visibility(false);
+  assert.equal(pauses,1);
+  observer.visibility(true);
+  assert.equal(plays,2);
+  g.run('setTraits({})');
+  assert.equal(observer.disconnected,true);
+  assert.equal(video.src,undefined);
+  assert.equal(resets,1);
+  observer.visibility(true);
+  assert.equal(plays,2);
 });
 
 test("a late approval response cannot reopen a player after leaving a pirate", async () => {

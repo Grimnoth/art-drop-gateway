@@ -38,7 +38,8 @@ button.primary{background:var(--ok);border-color:var(--ok);color:#0b1a12;font-we
 main{padding:12px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile,170px),1fr));gap:8px}
 .tile{position:relative;background:var(--panel);border-radius:8px;overflow:hidden;cursor:pointer;outline:2px solid transparent;aspect-ratio:1}
-.tile img{display:block;width:100%;height:100%;object-fit:cover}
+.tile img,.tile video{display:block;width:100%;height:100%;object-fit:cover}
+.tile video{pointer-events:none}
 .tile.char{background:repeating-conic-gradient(#3a3d45 0 25%,#262830 0 50%) 0 0/20px 20px}
 .tile.char img{object-fit:contain}
 .tile .id{position:absolute;left:5px;top:5px;background:#000a;padding:0 5px;border-radius:4px;font-size:11px;font-variant-numeric:tabular-nums}
@@ -307,6 +308,8 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 let TR={},TCOUNT={};
 const viewerTraitValues=new Map(),ANIMATED_TRAIT="Animated";
 let animatedIds=null;
+let inlineObserver=null,inlineVideos=[];
+const animationUrl=id=>"/animation/"+id+".mp4";
 let items=[],byId={},ALL={},TRIAGE={},UPD={},ME="",CATALOG="",list=[],page=0,cur=0,dLayer="combined",dReasons=new Set();
 const query = new URLSearchParams(location.search);
 const requestedDelivery = query.get("delivery") || "";
@@ -485,18 +488,54 @@ function paintComparisonChoice(d){
  button.textContent=pending?"Saving…":state.label;
  $("comparison-status-"+d.id).textContent=state.status;
 }
+function clearInlineAnimations(){
+ inlineObserver?.disconnect();
+ inlineObserver=null;
+ for(const video of inlineVideos){
+  if(!video.getAttribute("src"))continue;
+  video.pause();video.removeAttribute("src");video.load();
+ }
+ inlineVideos=[];
+}
+function observeInlineAnimations(grid){
+ inlineVideos=grid.querySelectorAll(".tile-animation");
+ if(!inlineVideos.length)return;
+ const play=video=>{
+  if(!video.getAttribute("src"))video.src=video.dataset.src;
+  video.play().catch(()=>{});
+ };
+ if(typeof IntersectionObserver!=="function"){
+  inlineVideos.forEach(play);
+  return;
+ }
+ const observer=new IntersectionObserver(entries=>{
+  if(inlineObserver!==observer)return;
+  for(const {target,isIntersecting} of entries){
+   if(isIntersecting)play(target);
+   else target.pause();
+  }
+ });
+ inlineObserver=observer;
+ inlineVideos.forEach(video=>observer.observe(video));
+}
 function render(){
  page=Math.min(page,pages()-1);cur=Math.min(cur,Math.max(0,pageItems().length-1));
- const view=$("view").value;
+ const view=$("view").value,grid=$("grid");
+ const inline=TR[ANIMATED_TRAIT]==="Yes"&&view==="combined"&&!backgroundQueue;
+ clearInlineAnimations();
  if(backgroundQueue){
   const labels={all:"All",changed:"Changed",unchanged:"Unchanged","previously-ok":"Previously OK"};
   $("vampire-filters").innerHTML=Object.entries(backgroundFilters).map(([key,filter])=>
    `<button data-filter="${filter}" aria-pressed="${$("filter").value===filter}">${labels[key]} (${items.filter(FILTERS[filter][1]).length})</button>`).join("");
  }
- $("grid").innerHTML=backgroundQueue?(pageItems().map(comparisonCard).join("")||'<p>No vampires in this filter.</p>'):pageItems().map((d,i)=>{
-  const art=`<img loading="lazy" src="${thumbUrl(d,view)}" alt="${esc(CFG.noun)} ${d.id}"><span class="id">${d.id}</span>`;
+ grid.innerHTML=backgroundQueue?(pageItems().map(comparisonCard).join("")||'<p>No vampires in this filter.</p>'):pageItems().map((d,i)=>{
+  const media=inline&&animatedIds?.has(d.id)
+   ? `<video class="tile-animation" autoplay muted loop playsinline preload="none" poster="${thumbUrl(d,view)}" data-src="${animationUrl(d.id)}" aria-hidden="true"></video>`
+   : `<img loading="lazy" src="${thumbUrl(d,view)}" alt="${esc(CFG.noun)} ${d.id}">`;
+  const art=media+`<span class="id">${d.id}</span>`;
   if(!REVIEW_ENABLED)return `<div class="tile${view==="character"?" char":""}" role="button" tabindex="0" aria-label="${esc(CFG.noun)} ${d.id}" data-id="${d.id}">${art}</div>`;
   return `<div class="${tileClass(d)}${i==cur?" cur":""}" data-flags="${esc(flagText(d.id))}" data-id="${d.id}" data-i="${i}">${art}<span class="tags">${tileTags(d)}</span>${flagBtn(d.id)}</div>`}).join("");
+ if(inline)observeInlineAnimations(grid);
  $("pageinfo").textContent=`Page ${page+1} of ${pages()} (${list.length} ${CFG.nouns})`;
  $("prev").disabled=page==0;
  if(backgroundQueue||!REVIEW_ENABLED)$("next").disabled=page>=pages()-1;
@@ -610,7 +649,7 @@ function clearDetailAnimation(){
 }
 async function loadDetailAnimation(id){
  clearDetailAnimation();
- const request=detailAnimationRequest,path="/animation/"+id+".mp4";
+ const request=detailAnimationRequest,path=animationUrl(id);
  try{
   const response=await fetch(path,{method:"HEAD"});
   if(!response.ok||request!==detailAnimationRequest)return;
