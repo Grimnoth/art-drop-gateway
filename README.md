@@ -85,16 +85,25 @@ You need a Cloudflare account, `wrangler`, Python 3.12 with Pillow, and the `gh`
    tools/upload.sh <release tag>
    ```
 
-5. Deploy the site. The script sets a generated password and prints where it is:
+5. Deploy the site. The first time, the script also sets a generated password and prints where it is:
 
    ```bash
-   tools/deploy.sh
+   tools/deploy.sh --first-install   # first deploy only
+   tools/deploy.sh                   # every later deploy
    ```
+
+   Deploy only merged code. `tools/deploy.sh` runs `tools/check-main.sh` first and refuses unless the checkout is
+   clean and exactly `origin/main`, because the next deploy of main replaces anything that was not merged. It
+   tags the version with the commit, so `wrangler deployments status` shows which commit is live. A deploy
+   never changes an existing password (`--first-install` only sets one when none exists); rotate it with
+   `wrangler secret put REVIEW_PASSWORD`.
+   It deploys a snapshot of that commit, with the assets copied into it, so later edits in the checkout cannot
+   ship. Keep the `assets` directory and migrations inside `site/` as in the example config. Always deploy with
+   `tools/deploy.sh` rather than a direct `wrangler deploy`.
 
    Upgrades first apply the D1 migrations, adding the default-empty `reviews.art_version` column while
    preserving existing flags and notes. Wrangler tracks applied migrations, so reruns do not repeat them,
-   and a migration failure stops deployment. Before a direct `wrangler deploy` on an existing installation,
-   run `wrangler d1 migrations apply DB --remote` from `site/`.
+   and a migration failure stops deployment.
    Existing reviews and older clients have no version acknowledgement and stay pending after an art update.
 
 6. For the daily job, add these repository secrets. Use secrets, not variables, because GitHub hides secret values

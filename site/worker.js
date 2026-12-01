@@ -1,4 +1,5 @@
-// Art drop gateway: a private review site for an artist's deliveries. Every request needs the shared password over HTTPS.
+// Art drop gateway: a private review site for an artist's deliveries. Every request needs the shared password over HTTPS,
+// except the optional approved-video upload route, which takes its own VIDEO_UPLOAD_TOKEN (see approvedVideoUpload).
 // The browser's login box asks for a name and the password. The name labels that person's review.
 // ponytail: one shared password and self-declared names, because this tool is temporary.
 // To restrict by person, put Cloudflare Access in front and read its verified email.
