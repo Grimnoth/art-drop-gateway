@@ -197,6 +197,25 @@ wrangler r2 object put <bucket>/approved-videos/<id>.mp4 \
 ```
 
 Open that pirate in the viewer to verify the still and the looping video together.
+### Uploading with the video upload token
+
+An agent or script can upload approved clips without Cloudflare credentials. Set a long random Worker
+secret named `VIDEO_UPLOAD_TOKEN` (at least 32 characters, separate from the review password):
+
+```bash
+wrangler secret put VIDEO_UPLOAD_TOKEN --config site/wrangler.toml < upload-token
+```
+
+With `Authorization: Bearer <token>`, the Worker accepts only `/animation/<id>.mp4` and maps it to
+`approved-videos/<id>.mp4`. Every other path with that token gets a 401. It can:
+
+- `GET`/`HEAD` the clip, to check what is live.
+- `PUT` a new clip. It needs `Content-Type: video/mp4`, `X-Content-SHA256: <hex>`, a body with the MP4 `ftyp` marker, at most
+  64 MB, and a matching hash. It streams to R2 without buffering, and R2 checks the hash. A create is conditional, so an existing clip gets 409 unless the URL ends in `?replace=1`.
+- `DELETE` the clip, as the rollback.
+
+Writing the object is what adds the ID to `animated_ids`. Without the secret, the upload route refuses every request.
+
 Clips outside this approved location stay in their draft review workflow. An
 artwork update and a video approval are independent.
 

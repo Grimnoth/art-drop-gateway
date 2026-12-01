@@ -107,6 +107,81 @@ async function approvedVideoIds(bucket) {
   return ids;
 }
 
+// Approved-video uploads use their own bearer token (VIDEO_UPLOAD_TOKEN), never the shared review password.
+// The token reaches only approved-videos/<5-digit id>.mp4: read, create, replace with ?replace=1, and delete.
+// The Worker sends no other prefix to R2 for it, so the token cannot touch art, metadata, or review data.
+const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+async function uploaderAllowed(header, env) {
+  const want = env.VIDEO_UPLOAD_TOKEN;
+  if (!want || want.length < 32 || !header?.startsWith("Bearer ")) return false;
+  const [given, expected] = await Promise.all([digest(header.slice(7)), digest(want)]);
+  return crypto.subtle.timingSafeEqual(given, expected);
+}
+
+// Passes the body through unchanged and fails the stream unless bytes 4-7 are "ftyp".
+function mp4Check(state) {
+  let head = new Uint8Array(0);
+  return new TransformStream({
+    transform(chunk, controller) {
+      if (!state.mp4 && head.length < 8) {
+        const next = new Uint8Array(Math.min(8, head.length + chunk.length));
+        next.set(head);
+        next.set(chunk.subarray(0, next.length - head.length), head.length);
+        head = next;
+        if (head.length === 8) {
+          if (new TextDecoder().decode(head.subarray(4, 8)) !== "ftyp") { state.notMp4 = true; throw new Error("not an MP4"); }
+          state.mp4 = true;
+        }
+      }
+      controller.enqueue(chunk);
+    },
+    flush() {
+      if (!state.mp4) { state.notMp4 = true; throw new Error("not an MP4"); }
+    },
+  });
+}
+
+async function approvedVideoUpload(req, env, id) {
+  if (!(await uploaderAllowed(req.headers.get("Authorization"), env))) return text("Invalid upload token.", 401);
+  const key = `${APPROVED_VIDEO_PREFIX}${id}.mp4`;
+  if (req.method === "GET" || req.method === "HEAD") return await approvedVideo(req, env.ART, id, {});
+  if (req.method === "DELETE") {
+    await env.ART.delete(key);
+    return json(JSON.stringify({ id, key, deleted: true }));
+  }
+  if (req.method !== "PUT") return text("method not allowed", 405, { Allow: "GET, HEAD, PUT, DELETE" });
+
+  if ((req.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "video/mp4") return text("Content-Type must be video/mp4.", 415);
+  const sha256 = (req.headers.get("X-Content-SHA256") || "").toLowerCase();
+  if (!SHA256_HEX.test(sha256)) return text("X-Content-SHA256 must be the file's hex SHA-256.", 400);
+  const declared = Number(req.headers.get("Content-Length"));
+  if (!Number.isInteger(declared) || declared < 8 || !req.body) return text("Content-Length is required.", 411);
+  if (declared > MAX_VIDEO_BYTES) return text("Video too large.", 413);
+  const replace = new URL(req.url).searchParams.get("replace") === "1";
+  const replaced = replace ? Boolean(await env.ART.head(key)) : false;
+
+  // The body streams straight to R2, so memory stays flat. FixedLengthStream enforces the declared size,
+  // R2 rejects the write if the SHA-256 differs, and a create-only write is conditional on the key being absent.
+  // A failed check aborts the put, and R2 writes nothing.
+  const state = {};
+  const { readable, writable } = new FixedLengthStream(declared);
+  const pump = req.body.pipeThrough(mp4Check(state)).pipeTo(writable).catch(() => {});
+  const options = { httpMetadata: { contentType: "video/mp4" }, customMetadata: { sha256 }, sha256 };
+  if (!replace) options.onlyIf = new Headers({ "If-None-Match": "*" });
+  let obj;
+  try {
+    obj = await env.ART.put(key, readable, options);
+  } catch {
+    if (state.notMp4) return text("Not an MP4 file; nothing was written.", 415);
+    return text("Upload rejected (length or SHA-256 mismatch); nothing was written.", 400);
+  }
+  if (!obj) return text(`approved-videos/${id}.mp4 already exists. Add ?replace=1 to overwrite it.`, 409);
+  await pump;
+  return json(JSON.stringify({ id, key, size: obj.size, etag: obj.httpEtag, sha256, replaced }), replaced ? 200 : 201);
+}
+
 function attachment(url, filename) {
   return url.searchParams.get("download") === "1"
     ? { "Content-Disposition": `attachment; filename="${filename}"` }
@@ -266,6 +341,8 @@ export default {
         url.protocol = "https:";
         return Response.redirect(url, 301);
       }
+      const upload = ANIMATION.exec(url.pathname);
+      if (upload && req.headers.get("Authorization")?.startsWith("Bearer ")) return await approvedVideoUpload(req, env, upload[1]);
       const name = await reviewerName(req.headers.get("Authorization"), env);
       if (!name) return text("Enter your name and the review password.", 401, { "WWW-Authenticate": `Basic realm="${String(env.SITE_TITLE || "Art review").replace(/[\x00-\x1f\x7f"\\]/g, "")}", charset="UTF-8"` });
 
