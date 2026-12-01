@@ -85,16 +85,25 @@ You need a Cloudflare account, `wrangler`, Python 3.12 with Pillow, and the `gh`
    tools/upload.sh <release tag>
    ```
 
-5. Deploy the site. The script sets a generated password and prints where it is:
+5. Deploy the site. The first time, the script also sets a generated password and prints where it is:
 
    ```bash
-   tools/deploy.sh
+   tools/deploy.sh --first-install   # first deploy only
+   tools/deploy.sh                   # every later deploy
    ```
+
+   Deploy only merged code. `tools/deploy.sh` runs `tools/check-main.sh` first and refuses unless the checkout is
+   clean and exactly `origin/main`, because the next deploy of main replaces anything that was not merged. It
+   tags the version with the commit, so `wrangler deployments status` shows which commit is live. A deploy
+   never changes an existing password (`--first-install` only sets one when none exists); rotate it with
+   `wrangler secret put REVIEW_PASSWORD`.
+   It deploys a snapshot of that commit, with the assets copied into it, so later edits in the checkout cannot
+   ship. Keep the `assets` directory and migrations inside `site/` as in the example config. Always deploy with
+   `tools/deploy.sh` rather than a direct `wrangler deploy`.
 
    Upgrades first apply the D1 migrations, adding the default-empty `reviews.art_version` column while
    preserving existing flags and notes. Wrangler tracks applied migrations, so reruns do not repeat them,
-   and a migration failure stops deployment. Before a direct `wrangler deploy` on an existing installation,
-   run `wrangler d1 migrations apply DB --remote` from `site/`.
+   and a migration failure stops deployment.
    Existing reviews and older clients have no version acknowledgement and stay pending after an art update.
 
 6. For the daily job, add these repository secrets. Use secrets, not variables, because GitHub hides secret values
@@ -199,6 +208,44 @@ wrangler r2 object put <bucket>/approved-videos/<id>.mp4 \
 Open that pirate in the viewer to verify the still and the looping video together.
 Clips outside this approved location stay in their draft review workflow. An
 artwork update and a video approval are independent.
+
+### Uploading with the video upload token
+
+An agent or script can upload approved clips without Cloudflare credentials. Set a long random Worker
+secret named `VIDEO_UPLOAD_TOKEN` (at least 32 URL-safe characters, separate from the review password):
+
+```bash
+mkdir -p ~/.config/art-drop-gateway &&
+tmp="$(mktemp ~/.config/art-drop-gateway/upload-token.XXXXXX)" &&   # mktemp creates it with mode 600
+python3 -c "import secrets; print(secrets.token_urlsafe(36), end='')" > "$tmp" &&
+wrangler secret put VIDEO_UPLOAD_TOKEN --config site/wrangler.toml < "$tmp" &&
+mv -f "$tmp" ~/.config/art-drop-gateway/upload-token   # only after the Worker has the new token
+```
+
+With `Authorization: Bearer <token>`, the Worker accepts only `/animation/<id>.mp4` and maps it to
+`approved-videos/<id>.mp4`. Every other path with that token gets a 401. It can:
+
+- `GET`/`HEAD` the clip, to check what is live.
+- `PUT` a new clip. It needs `Content-Type: video/mp4`, `X-Content-SHA256: <hex>`, a body with the MP4
+  `ftyp` marker, at most 64 MB, and a matching hash. The body streams to R2, and R2 checks the hash. A
+  create is conditional, so an existing clip gets 409 unless the URL ends in `?replace=1`.
+- `DELETE` the clip, as the rollback.
+
+Writing the object is what adds the ID to `animated_ids`. Without the secret, the upload route refuses
+every request.
+
+`tools/upload-video.sh` wraps the route. It uploads, then downloads the live clip and compares SHA-256:
+
+```bash
+export REVIEW_SITE_URL=https://review.example.com
+export REVIEW_UPLOAD_TOKEN_FILE=~/.config/art-drop-gateway/upload-token   # mode 600
+tools/upload-video.sh 00042 approved.mp4             # refuses to overwrite
+tools/upload-video.sh 00042 approved.mp4 --replace
+tools/upload-video.sh --check 00042                 # prints the HTTP status; exits 0 for 200 or 404
+tools/upload-video.sh --check 00042 approved.mp4    # also compare bytes
+tools/upload-video.sh --delete 00042                 # rollback
+```
+
 
 ## Tests
 

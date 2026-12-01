@@ -4,7 +4,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, rmSync, mkdtempSync, mkdirSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { once } from "node:events";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -21,7 +21,8 @@ const get = (path, auth, init = {}) => fetch(BASE + path, { redirect: "manual", 
 const post = (path, auth, body, origin = BASE) => get(path, auth, { method: "POST", body: JSON.stringify(body.map(r=>({...r,catalog_version:catalogVersion}))), headers: { Origin: origin } });
 
 const state = mkdtempSync(join(tmpdir(), "gateway-site-test-"));
-const devVars = (reviewing) => `REVIEW_PASSWORD="${PW}"\nALLOW_HTTP="1"\nREVIEW_ENABLED="${reviewing}"\n`;
+const UPLOAD = "test-upload-token-0123456789abcdef0123";
+const devVars = (reviewing) => `REVIEW_PASSWORD="${PW}"\nALLOW_HTTP="1"\nREVIEW_ENABLED="${reviewing}"\nVIDEO_UPLOAD_TOKEN="${UPLOAD}"\n`;
 writeFileSync(".dev.vars", devVars(true));
 const wr = (...a) => execFileSync(W, [...a, ...CONFIG, "--persist-to", state], { stdio: "pipe" });
 mkdirSync("public", { recursive: true });
@@ -204,6 +205,41 @@ try {
   await test("only nonempty approved videos enter the authenticated animation list", async () => {
     const data = await (await get("/data", ada)).json();
     assert.deepEqual(data.animated_ids, ["00001", "00004"]);
+  });
+
+  await test("the video upload token writes only approved-videos/<id>.mp4", async () => {
+    const bearer = `Bearer ${UPLOAD}`, path = "/animation/00009.mp4";
+    const clip = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), randomBytes(500)]);
+    const sha = createHash("sha256").update(clip).digest("hex");
+    const put = (p, auth, body, headers = {}) => get(p, auth, { method: "PUT", body, headers: { "Content-Type": "video/mp4", "X-Content-SHA256": sha, ...headers } });
+    assert.equal((await put(path, "Bearer wrong-token-wrong-token-wrong-token", clip)).status, 401);
+    assert.equal((await put(path, ada, clip)).status, 404);
+    for (const other of ["/data", "/thumbs/00001_combined.webp", "/full/00001/combined.png", "/verdict"]) {
+      assert.equal((await get(other, bearer)).status, 401);
+      assert.equal((await put(other, bearer, clip)).status, 401);
+    }
+    assert.equal((await put("/animation/abc.mp4", bearer, clip)).status, 401);
+    assert.equal((await put(path, bearer, clip, { "Content-Type": "image/png" })).status, 415);
+    assert.equal((await put(path, bearer, clip, { "X-Content-SHA256": "0".repeat(64) })).status, 400);
+    const notMp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("moovisom"), randomBytes(500)]);
+    assert.equal((await put(path, bearer, notMp4, { "X-Content-SHA256": createHash("sha256").update(notMp4).digest("hex") })).status, 415);
+    assert.equal((await get(path, bearer)).status, 404);
+    const created = await put(path, bearer, clip);
+    assert.equal(created.status, 201);
+    const info = await created.json();
+    assert.equal(info.key, "approved-videos/00009.mp4"); assert.equal(info.size, clip.length); assert.equal(info.replaced, false);
+    assert.deepEqual(Buffer.from(await (await get(path, ada)).arrayBuffer()), clip);
+    assert.deepEqual(Buffer.from(await (await get(path, bearer)).arrayBuffer()), clip);
+    assert.deepEqual((await (await get("/data", ada)).json()).animated_ids, ["00001", "00004", "00009"]);
+    assert.equal((await put(path, bearer, clip)).status, 409);
+    assert.equal((await put(path + "?replace=1", bearer, clip)).status, 200);
+    assert.equal((await get(path, bearer, { method: "DELETE" })).status, 200);
+    assert.equal((await get(path, ada)).status, 404);
+    assert.deepEqual((await (await get("/data", ada)).json()).animated_ids, ["00001", "00004"]);
+    assert.equal((await get(path, bearer, { method: "POST" })).status, 405);
+    const race = await Promise.all([put("/animation/00010.mp4", bearer, clip), put("/animation/00010.mp4", bearer, clip)]);
+    assert.deepEqual(race.map((r) => r.status).sort(), [201, 409]);
+    assert.equal((await get("/animation/00010.mp4", bearer, { method: "DELETE" })).status, 200);
   });
 
   await test("empty data, name from the login, first letter capitalized", async () => { const d = await (await get("/data", ada)).json(); assert.equal(d.items.length, ITEMS); assert.equal(d.config.title, "Art Review"); assert.equal(d.config.artist, "Artist"); assert.equal(d.me, "Ada"); assert.deepEqual(d.verdicts, {}); });
