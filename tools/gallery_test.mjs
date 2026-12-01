@@ -11,9 +11,19 @@ try { reviewState = await import("./review-state.mjs"); } catch (e) {
   if (e.code !== "ERR_MODULE_NOT_FOUND") throw e;
 }
 
-function gallery({ failSave = false, data, settings = {}, search = "", backgroundResponse, observer, animationResponse = async () => ({ ok: false }) } = {}) {
+function gallery({ failSave = false, data, settings = {}, search = "", hash = "", backgroundResponse, observer, animationResponse = async () => ({ ok: false }) } = {}) {
   const nodes = new Map(), writes = [];
   let saved = JSON.stringify(settings);
+  const location = new URL("https://gallery.test/" + search + hash);
+  const pages = [location.href], preload = [], timers = new Map(), listeners = {};
+  let pageIndex = 0, timerId = 0;
+  const history = {
+    pushState(_state, _title, href) {
+      location.href = href;
+      pages.splice(++pageIndex, pages.length, location.href);
+    },
+    replaceState(_state, _title, href) { pages[pageIndex] = location.href = href; },
+  };
   const node = (id) => {
     if (!nodes.has(id)) {
       const classes = new Set();
@@ -28,10 +38,14 @@ function gallery({ failSave = false, data, settings = {}, search = "", backgroun
     }
     return nodes.get(id);
   };
-  const context = vm.createContext({ ...reviewState, URLSearchParams, location: { search, hash: "" },
+  const context = vm.createContext({ ...reviewState, URL, URLSearchParams, location, history,
+    window: { addEventListener: (name, listener) => { listeners[name] = listener; } },
+    Image: class { set src(url) { preload.push({ url, priority: this.fetchPriority }); } },
+    setTimeout: (fn) => { timers.set(++timerId, fn); return timerId; },
+    clearTimeout: (id) => timers.delete(id),
     document: { getElementById: node, querySelector: () => null, body: node("body") },
     localStorage: { getItem: () => saved, setItem: (_key, value) => { saved = value; } },
-    IntersectionObserver: observer, matchMedia: () => ({ matches: false }), scrollTo() {}, setTimeout() {},
+    IntersectionObserver: observer, matchMedia: () => ({ matches: false }), scrollTo() {},
     fetch: async (path, options) => {
       if (path === "/data") return { json: async () => ({ review_enabled: true, ...data }) };
       if (path.startsWith("/animation/")) return animationResponse(path, options);
@@ -46,7 +60,16 @@ function gallery({ failSave = false, data, settings = {}, search = "", backgroun
       "00002":{Ada:{by:"Ada",verdict:"flag",reasons:["Cut off"],note:"Keep this",at:1}}};
     UPD={"00001":{tag:"new-delivery",kinds:["character"],at:10},"00003":{tag:"new-delivery",kinds:["background"],at:10}};
     TRIAGE={"00001":{status:"fixed",at:2}};`, context);
-  return { run: (code) => vm.runInContext(code, context), node, writes, savedSettings: () => JSON.parse(saved) };
+  return { run: (code) => vm.runInContext(code, context), node, writes, savedSettings: () => JSON.parse(saved),
+    location, preload,
+    runTimers() {
+      for (const [id, fn] of timers) { timers.delete(id); fn(); }
+    },
+    traverse(delta) {
+      location.href = pages[pageIndex += delta];
+      listeners.popstate?.();
+    },
+  };
 }
 
 const deliveryData = {
@@ -195,6 +218,61 @@ test("inline videos start in view, pause offscreen, and unload when browsing to 
   assert.equal(resets,1);
   observer.visibility(true);
   assert.equal(plays,2);
+});
+
+const pagingData = {
+  ...deliveryData, review_enabled: false, animated_ids: ["00061"],
+  items: Array.from({ length: 123 }, (_, i) => ({
+    ...deliveryData.items[0], id: String(i + 1).padStart(5, "0"),
+    ...(i === 60 ? { tv: "r/0123456789abcdef/" } : {}),
+  })),
+};
+
+test("a shared page URL opens the requested gallery page and follows browser history", async () => {
+  const g = gallery({ data: pagingData, search: "?page=2&example=kept", hash: "#gallery" });
+  await g.run("init()");
+  assert.match(g.node("pageinfo").textContent, /^Page 2 of 3 /);
+  assert.match(g.node("grid").innerHTML, /data-id="00061"/);
+
+  g.node("next").onclick();
+  assert.match(g.node("grid").innerHTML, /data-id="00121"/);
+  assert.equal(g.location.searchParams.get("page"), "3");
+  assert.equal(g.location.searchParams.get("example"), "kept");
+  assert.equal(g.location.hash, "#gallery");
+  g.traverse(-1);
+  assert.match(g.node("grid").innerHTML, /data-id="00061"/);
+  g.traverse(1);
+  assert.match(g.node("grid").innerHTML, /data-id="00121"/);
+});
+
+test("malformed and out-of-range page links open existing gallery pages", async () => {
+  for (const [input, want] of [["0", 1], ["-2", 1], ["2.5", 1], ["bad", 1], ["900", 3]]) {
+    const g = gallery({ data: pagingData, search: "?page=" + input });
+    await g.run("init()");
+    assert.match(g.node("pageinfo").textContent, new RegExp(`^Page ${want} of 3 `), input);
+  }
+});
+
+test("next page preloads only the selected layer's still thumbnails including animated posters", async () => {
+  const g = gallery({ data: pagingData });
+  await g.run("init()");
+  g.runTimers();
+  assert.equal(g.preload.length, 60);
+  assert.deepEqual(g.preload[0], {
+    url: "/o/r/0123456789abcdef/thumbs/00061_combined.webp", priority: "low",
+  });
+  assert(g.preload.every(({ url }) => /[/]thumbs[/]00(?:06[1-9]|0[7-9][0-9]|1[01][0-9]|120)_combined[.]webp$/.test(url)));
+  g.preload.length = 0;
+  g.node("view").value = "character";
+  g.node("view").onchange();
+  g.runTimers();
+  assert.equal(g.preload.length, 60);
+  assert.match(g.preload[0].url, /00061_character[.]webp$/);
+  g.preload.length = 0;
+  g.node("next").onclick();
+  g.node("next").onclick();
+  g.runTimers();
+  assert.deepEqual(g.preload, []);
 });
 
 test("a late approval response cannot reopen a player after leaving a pirate", async () => {

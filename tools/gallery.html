@@ -313,6 +313,7 @@ let TR={},TCOUNT={};
 const viewerTraitValues=new Map(),ANIMATED_TRAIT="Animated";
 let animatedIds=null;
 let inlineObserver=null,inlineVideos=[];
+let preloadTimer,preloadedThumbnails=new Map();
 const animationUrl=id=>"/animation/"+id+".mp4";
 let items=[],byId={},ALL={},TRIAGE={},UPD={},ME="",CATALOG="",list=[],page=0,cur=0,dLayer="combined",dReasons=new Set();
 const query = new URLSearchParams(location.search);
@@ -431,7 +432,37 @@ function compute(){
  if(s=="coverage")list.sort((a,b)=>a.coverage-b.coverage);
 }
 function pages(){return Math.max(1,Math.ceil(list.length/pageSize))}
-function pageItems(){return list.slice(page*pageSize,(page+1)*pageSize)}
+function pageItems(index=page){return list.slice(index*pageSize,(index+1)*pageSize)}
+function pageFromUrl(){
+ const value=new URLSearchParams(location.search).get("page");
+ return value===null?null:/^\d+$/.test(value)?Number(value)-1:0;
+}
+const clampPage=index=>Math.max(0,Math.min(pages()-1,index));
+function syncPageUrl(mode="replaceState"){
+ const url=new URL(location.href);
+ if(page===0)url.searchParams.delete("page");
+ else url.searchParams.set("page",String(page+1));
+ if(url.href!==location.href)history[mode](history.state,"",url.href);
+}
+function preloadNextThumbnails(view){
+ clearTimeout(preloadTimer);
+ const next=backgroundQueue?[]:pageItems(page+1);
+ if(!next.length){preloadedThumbnails.clear();return}
+ preloadTimer=setTimeout(()=>{
+  const images=new Map();
+  for(const item of next){
+   const url=thumbUrl(item,view);
+   let image=preloadedThumbnails.get(url);
+   if(!image){
+    image=new Image();
+    image.fetchPriority="low";
+    image.src=url;
+   }
+   images.set(url,image);
+  }
+  preloadedThumbnails=images;
+ },200);
+}
 function tileClass(d){const v=mine(d.id)?.verdict,f=flaggers(d.id).length;return "tile"+($("view").value=="character"?" char":"")+(f?" flag":v=="ok"&&!stale(d.id)?" ok":"")}
 const flagText=id=>(needsReReview(id)?"Needs re-review: ":"FLAG: ")+flaggers(id).map(r=>r.by).join(", ");
 const tileTags=d=>(needsReReview(d.id)?"<b>Re-review</b>":"")+(!HASCHOSEN?"":d.mint?`<b class="star" title="${esc(CFG.chosen)}">&#9733;</b>`:`<b class="cut" title="${esc(CFG.others)}">${esc(CFG.othersTag)}</b>`)+[UPD[d.id]?"U":"",d.prov?"P":"",d.cleanup?"C":"",(d.twins||[]).length?"T":""].filter(Boolean).map(t=>`<b>${t}</b>`).join("");
@@ -503,15 +534,11 @@ function clearInlineAnimations(){
 }
 function observeInlineAnimations(grid){
  inlineVideos=grid.querySelectorAll(".tile-animation");
- if(!inlineVideos.length)return;
+ if(!inlineVideos.length||typeof IntersectionObserver!=="function")return;
  const play=video=>{
   if(!video.getAttribute("src"))video.src=video.dataset.src;
   video.play().catch(()=>{});
  };
- if(typeof IntersectionObserver!=="function"){
-  inlineVideos.forEach(play);
-  return;
- }
  const observer=new IntersectionObserver(entries=>{
   if(inlineObserver!==observer)return;
   for(const {target,isIntersecting} of entries){
@@ -523,7 +550,7 @@ function observeInlineAnimations(grid){
  inlineVideos.forEach(video=>observer.observe(video));
 }
 function render(){
- page=Math.min(page,pages()-1);cur=Math.min(cur,Math.max(0,pageItems().length-1));
+ page=clampPage(page);cur=Math.min(cur,Math.max(0,pageItems().length-1));
  const view=$("view").value,grid=$("grid");
  const inline=view==="combined"&&!backgroundQueue;
  clearInlineAnimations();
@@ -543,6 +570,8 @@ function render(){
  $("pageinfo").textContent=`Page ${page+1} of ${pages()} (${list.length} ${CFG.nouns})`;
  $("prev").disabled=page==0;
  if(backgroundQueue||!REVIEW_ENABLED)$("next").disabled=page>=pages()-1;
+ syncPageUrl();
+ preloadNextThumbnails(view);
  if(REVIEW_ENABLED){stats();saveState()}
 }
 const flagBtn=id=>{const on=mine(id)?.verdict=="flag";return `<button class="fl${on?" on":""}" title="${on?"Remove my flag":"Flag"}" aria-label="${on?"Remove my flag from":"Flag"} ${id}" aria-pressed="${on}">&#9873;</button>`};
@@ -620,10 +649,16 @@ function paintTChips(){
 function setTraits(next){
  TR=next;paintTChips();compute();
  if(!REVIEW_ENABLED){paintTraitValues();page=cur=0;render()}
- else goPage(0);
+ else goPage(0,false);
  saveState();
 }
-function goPage(p){page=Math.max(0,Math.min(pages()-1,p));cur=0;render();scrollTo(0,0)}
+function goPage(p,push=true){
+ const next=clampPage(p);
+ const changed=next!==page;
+ page=next;cur=0;
+ if(push&&changed)syncPageUrl("pushState");
+ render();scrollTo(0,0);
+}
 async function pageGood(){
  if(!REVIEW_ENABLED)return;
  const now=Math.floor(Date.now()/1000);
@@ -792,6 +827,7 @@ async function init(){
  animatedIds=Array.isArray(r.animated_ids)?new Set(r.animated_ids):null;
  items=(Array.isArray(r.items)?r.items:r.items.items).filter(d=>/^\d{5}$/.test(d.id)).map(withAnimationTrait);
  ALL=r.verdicts;TRIAGE=r.triage;CATALOG=r.catalog_version;
+ window.addEventListener("popstate",()=>goPage(pageFromUrl()??0,false));
  backgroundArchive=r.background_options||null;backgroundIds=new Set(backgroundArchive?.ids||[]);backgroundSelections=r.background_selections||{};
  UPD={...r.updates};for(const d of items)if(d.upd)UPD[d.id]=d.upd;
  CFG={...CFG,...r.config};byId=Object.fromEntries(items.map(d=>[d.id,d]));
@@ -803,7 +839,7 @@ async function init(){
   $("view").value="combined";
   $("prev").textContent="Previous page";
   $("next").textContent="Next page";
-  fillViewerTraits();compute();render();return;
+  fillViewerTraits();compute();page=pageFromUrl()??0;render();return;
  }
  backgroundQueue=requestedComparison;linkedQueue=linkedDelivery||backgroundQueue;pageSize=backgroundQueue?12:PAGE;
  $("tools").open=$("helpbox").open=!matchMedia("(max-width:820px), (max-width:950px) and (max-height:500px)").matches;
@@ -840,7 +876,7 @@ async function init(){
  if(s.s)$("sort").value=s.s;if(s.v)$("view").value=s.v;if(s.t){$("tile").value=s.t;document.documentElement.style.setProperty("--tile",s.t+"px")}
  paintTChips();
  // A hosted login sets the reviewer. Only the local server asks for a name.
- ME=r.me||s.me||"";document.body.classList.toggle("artist",isArtist());fillFilters();compute();page=linkedQueue?0:s.page||0;render();
+ ME=r.me||s.me||"";document.body.classList.toggle("artist",isArtist());fillFilters();compute();page=pageFromUrl()??(linkedQueue?0:Number(s.page)||0);render();
  if(ME)$("whobtn").textContent=ME;else askWho();
  if(r.me)$("whobtn").disabled=true;
  if(isArtist()||location.hash=="#artist")openArtist();
@@ -875,7 +911,7 @@ $("fixrows").onclick=async e=>{
  try{await post([{id,status}],"/triage")}catch{return}
  TRIAGE[id]={id,status,by:ME,at:Math.floor(Date.now()/1000)};paintFixes();
 };
-$("filter").onchange=$("sort").onchange=$("type").onchange=()=>{compute();goPage(0);saveState()};
+$("filter").onchange=$("sort").onchange=$("type").onchange=()=>{compute();goPage(0,false);saveState()};
 $("view").onchange=render;
 $("tile").onchange=e=>{document.documentElement.style.setProperty("--tile",e.target.value+"px");saveState()};
 $("jump").onchange=e=>{const id=e.target.value.trim().replace(/^#/,"").padStart(5,"0");if(byId[id])openDetail(id);else toast(`No ${CFG.noun.toLowerCase()} `+e.target.value);e.target.value=""};
@@ -898,7 +934,7 @@ $("dclose").onclick=close;$("dprev").onclick=()=>step(-1);$("dnext").onclick=()=
 $("comparison-layer").onchange=render;
 $("vampire-filters").onclick=e=>{
  const filter=e.target.dataset.filter;
- if(Object.values(backgroundFilters).includes(filter)){$("filter").value=filter;compute();goPage(0)}
+ if(Object.values(backgroundFilters).includes(filter)){$("filter").value=filter;compute();goPage(0,false)}
 };
 $("bview").onclick=()=>{backgroundLayer=backgroundLayer==="background"?"combined":"background";paintBackground(byId[$("detail").dataset.id])};
 $("bchoose-previous").onclick=()=>chooseBackground("previous");
