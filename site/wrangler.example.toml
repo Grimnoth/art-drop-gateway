@@ -23,6 +23,7 @@ database_name = "art-drop-gateway"
 database_id = "00000000-0000-0000-0000-000000000000"
 
 # REVIEW_PASSWORD is a Worker secret. Without it, every request gets a 401.
+# VIDEO_UPLOAD_TOKEN is an optional Worker secret for tools/upload-video.sh. Without it, the upload route refuses every request.
 
 # Display words for the gallery. All are optional.
 [vars]

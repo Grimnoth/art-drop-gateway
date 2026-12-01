@@ -197,27 +197,46 @@ wrangler r2 object put <bucket>/approved-videos/<id>.mp4 \
 ```
 
 Open that pirate in the viewer to verify the still and the looping video together.
+Clips outside this approved location stay in their draft review workflow. An
+artwork update and a video approval are independent.
+
 ### Uploading with the video upload token
 
 An agent or script can upload approved clips without Cloudflare credentials. Set a long random Worker
-secret named `VIDEO_UPLOAD_TOKEN` (at least 32 characters, separate from the review password):
+secret named `VIDEO_UPLOAD_TOKEN` (at least 32 URL-safe characters, separate from the review password):
 
 ```bash
-wrangler secret put VIDEO_UPLOAD_TOKEN --config site/wrangler.toml < upload-token
+mkdir -p ~/.config/art-drop-gateway &&
+tmp="$(mktemp ~/.config/art-drop-gateway/upload-token.XXXXXX)" &&   # mktemp creates it with mode 600
+python3 -c "import secrets; print(secrets.token_urlsafe(36), end='')" > "$tmp" &&
+wrangler secret put VIDEO_UPLOAD_TOKEN --config site/wrangler.toml < "$tmp" &&
+mv -f "$tmp" ~/.config/art-drop-gateway/upload-token   # only after the Worker has the new token
 ```
 
 With `Authorization: Bearer <token>`, the Worker accepts only `/animation/<id>.mp4` and maps it to
 `approved-videos/<id>.mp4`. Every other path with that token gets a 401. It can:
 
 - `GET`/`HEAD` the clip, to check what is live.
-- `PUT` a new clip. It needs `Content-Type: video/mp4`, `X-Content-SHA256: <hex>`, a body with the MP4 `ftyp` marker, at most
-  64 MB, and a matching hash. It streams to R2 without buffering, and R2 checks the hash. A create is conditional, so an existing clip gets 409 unless the URL ends in `?replace=1`.
+- `PUT` a new clip. It needs `Content-Type: video/mp4`, `X-Content-SHA256: <hex>`, a body with the MP4
+  `ftyp` marker, at most 64 MB, and a matching hash. The body streams to R2, and R2 checks the hash. A
+  create is conditional, so an existing clip gets 409 unless the URL ends in `?replace=1`.
 - `DELETE` the clip, as the rollback.
 
-Writing the object is what adds the ID to `animated_ids`. Without the secret, the upload route refuses every request.
+Writing the object is what adds the ID to `animated_ids`. Without the secret, the upload route refuses
+every request.
 
-Clips outside this approved location stay in their draft review workflow. An
-artwork update and a video approval are independent.
+`tools/upload-video.sh` wraps the route. It uploads, then downloads the live clip and compares SHA-256:
+
+```bash
+export REVIEW_SITE_URL=https://review.example.com
+export REVIEW_UPLOAD_TOKEN_FILE=~/.config/art-drop-gateway/upload-token   # mode 600
+tools/upload-video.sh 00042 approved.mp4             # refuses to overwrite
+tools/upload-video.sh 00042 approved.mp4 --replace
+tools/upload-video.sh --check 00042                 # prints the HTTP status; exits 0 for 200 or 404
+tools/upload-video.sh --check 00042 approved.mp4    # also compare bytes
+tools/upload-video.sh --delete 00042                 # rollback
+```
+
 
 ## Tests
 
