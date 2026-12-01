@@ -127,29 +127,34 @@ test("Animated is a direct counted trait backed by live videos and combines with
   assert.doesNotMatch(g.node("dtraitchips").innerHTML, /data-tk="Animated"/);
 });
 
-test("only the selected Animated facet renders approved inline videos", async () => {
+test("Combined browsing renders approved inline videos with or without the Animated facet", async () => {
   const g = gallery({data: {...deliveryData, review_enabled:false, animated_ids:["00002"]}});
   await g.run("init()");
   const markup=()=>g.node("grid").innerHTML;
-  assert.doesNotMatch(markup(), /<video /);
-  g.run('setTraits({Animated:"Yes"})');
   const video=markup().match(/<video [^>]*>/)?.[0];
   assert.match(video, /data-src="\/animation\/00002[.]mp4"/);
   assert.doesNotMatch(video, /\ssrc=/);
   for(const mode of ["autoplay","muted","playsinline","loop"])
     assert.match(video,new RegExp(`\\s${mode}(?:\\s|>)`));
   assert.doesNotMatch(markup(), /\/animation\/00001[.]mp4/);
-  g.node("view").value="character";
-  g.run("render()");
-  assert.doesNotMatch(markup(), /<video /);
+  for (const layer of ["character", "background"]) {
+    g.node("view").value=layer;
+    g.run("render()");
+    assert.doesNotMatch(markup(), /<video /);
+    assert.match(markup(), new RegExp(`00002_${layer}[.]webp`));
+  }
   g.node("view").value="combined";
   g.run("render()");
   assert.match(markup(), /<video /);
+  g.run('setTraits({Animated:"Yes"})');
+  assert.match(markup(), /<video /);
+  assert.doesNotMatch(markup(), /data-id="00001"/);
   g.run('setTraits({})');
-  assert.doesNotMatch(markup(), /<video /);
+  assert.match(markup(), /<video /);
+  assert.match(markup(), /data-id="00001"/);
 });
 
-test("inline videos start in view, pause offscreen, and unload when leaving Animated", async () => {
+test("inline videos start in view, pause offscreen, and unload when browsing to the next page", async () => {
   let observer;
   class ViewportObserver {
     constructor(callback) { this.callback=callback; observer=this; }
@@ -157,8 +162,11 @@ test("inline videos start in view, pause offscreen, and unload when leaving Anim
     disconnect() { this.disconnected=true; }
     visibility(inView) { this.callback([{target:this.video,isIntersecting:inView}]); }
   }
+  const items = Array.from({length:61}, (_,i) => ({
+    ...deliveryData.items[0], id:String(i+1).padStart(5,"0"),
+  }));
   const g=gallery({
-    data:{...deliveryData, review_enabled:false, animated_ids:["00002"]},
+    data:{...deliveryData, items, review_enabled:false, animated_ids:["00002"]},
     observer:ViewportObserver,
   });
   await g.run("init()");
@@ -170,7 +178,7 @@ test("inline videos start in view, pause offscreen, and unload when leaving Anim
   video.load=()=>{resets++};
   const grid=g.node("grid");
   grid.querySelectorAll=()=>grid.innerHTML.includes("<video ")?[video]:[];
-  g.run('setTraits({Animated:"Yes"})');
+  g.run("render()");
   assert.equal(video.src,undefined);
   observer.visibility(true);
   assert.equal(video.src,video.dataset.src);
@@ -179,7 +187,9 @@ test("inline videos start in view, pause offscreen, and unload when leaving Anim
   assert.equal(pauses,1);
   observer.visibility(true);
   assert.equal(plays,2);
-  g.run('setTraits({})');
+  g.node("next").onclick();
+  assert.match(grid.innerHTML, /data-id="00061"/);
+  assert.doesNotMatch(grid.innerHTML, /<video /);
   assert.equal(observer.disconnected,true);
   assert.equal(video.src,undefined);
   assert.equal(resets,1);

@@ -525,7 +525,7 @@ function observeInlineAnimations(grid){
 function render(){
  page=Math.min(page,pages()-1);cur=Math.min(cur,Math.max(0,pageItems().length-1));
  const view=$("view").value,grid=$("grid");
- const inline=TR[ANIMATED_TRAIT]==="Yes"&&view==="combined"&&!backgroundQueue;
+ const inline=view==="combined"&&!backgroundQueue;
  clearInlineAnimations();
  if(backgroundQueue){
   const labels={all:"All",changed:"Changed",unchanged:"Unchanged","previously-ok":"Previously OK"};
