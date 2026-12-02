@@ -64,6 +64,12 @@ wr("r2", "object", "put", "art-drop-gateway/meta/mage-art.json", "--local", "--f
 for (const [relative, fixture] of [["00002/combined.png", fakeFull], ["00002/combined.webp", fakeThumb], ["symbols.png", fakeFull]]) {
   wr("r2", "object", "put", "art-drop-gateway" + mageRoot + "/" + relative, "--local", "--file", fixture);
 }
+const historyPath = join(state, "art-history.json");
+const artHistory = { archive: "synthetic-release", originals: { "00001": V + "/" } };
+writeFileSync(historyPath, JSON.stringify({
+  archive: artHistory.archive, originals: { ...artHistory.originals, "00002": "/bad", invalid: V + "/" },
+}));
+wr("r2", "object", "put", "art-drop-gateway/meta/art-history.json", "--local", "--file", historyPath);
 const startDev = () => spawn(W, ["dev", ...CONFIG, "--port", "8799", "--ip", "127.0.0.1", "--persist-to", state], { stdio: "ignore" });
 let dev = startDev();
 async function stopDev() {
@@ -188,6 +194,13 @@ try {
     const r = await get("/review-state.mjs", ada);
     assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
     assert.equal(r.headers.get("cache-control"), "no-store"); assert.match(await r.text(), /export function reviewStatus/);
+  });
+  await test("only authenticated reviewers get the validated original-art history", async () => {
+    assert.equal((await get("/data")).status, 401);
+    assert.deepEqual((await (await get("/data", ada)).json()).art_history, artHistory);
+    const png = await get(`/o/${V}/Images/ID00001/00001__character.png?download=1`, ada);
+    assert.equal(png.status, 200);
+    assert.match(png.headers.get("content-disposition"), /00001__character[.]png/);
   });
   await test("mage media and its registry stay behind login and provide versioned still and symbol downloads", async () => {
     assert.deepEqual((await (await get("/data", ada)).json()).mage_art, mageCatalog);

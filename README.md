@@ -283,3 +283,16 @@ The site test runs `wrangler dev` with `wrangler.example.toml` and made-up data.
 - The Cloudflare API allows about 1,200 calls in 5 minutes, so a large update takes hours and spans several
   daily runs. An R2 S3 token with `aws s3 sync` is the way past that.
 - GitHub pauses scheduled jobs in a repo with no commits for 60 days, and it emails a warning first.
+
+## Art history
+
+Publish the original layers under a versioned `r/<revision>/` prefix and publish the
+archive page through `/options/<slug>` before enabling the gallery controls. Store
+`meta/art-history.json` in private R2 with an `archive` slug and an `originals` map from
+five-digit ID to that versioned prefix. Each entry needs the original combined, character,
+and background PNGs. The gallery shows an Art History filter and Current / Original
+controls for those IDs. Reviews are saved against the current art.
+
+Keep the original and previous-live versions in the private correction release alongside
+the new delivery. Archive views and downloads do not change the catalog. To restore an
+earlier image, publish its layers through the correction workflow.

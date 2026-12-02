@@ -222,6 +222,17 @@ async function mageArt(env) {
   return { revision: art.revision, bases };
 }
 
+async function artHistory(env) {
+  const obj = await env.ART.get("meta/art-history.json");
+  if (!obj || obj.size > 64 * 1024) return null;
+  const value = await obj.json();
+  if (typeof value?.archive !== "string" || !OPTION_PAGE.test("/options/" + value.archive) ||
+      !value.originals || typeof value.originals !== "object" || Array.isArray(value.originals)) return null;
+  const originals = Object.fromEntries(Object.entries(value.originals).filter(([id, prefix]) =>
+    ID.test(id) && typeof prefix === "string" && /^r\/[0-9a-f]{16}\/$/.test(prefix)));
+  return { archive: value.archive, originals };
+}
+
 function reviewerBackgroundOptions(archive, name) {
   if (!archive) return null;
   const { ids, items, tag, previousReviews } = archive;
@@ -243,17 +254,18 @@ async function data(env, name, reviewing) {
   if (!obj) throw new Error("meta/items.json is missing");
   const queries = [UPDATES_SQL, SELECTIONS_SQL];
   if (reviewing) queries.push(VERDICTS_SQL, TRIAGE_SQL);
-  const [items, backgrounds, animatedIds, mages, [u, selections, v, t]] = await Promise.all([
+  const [items, backgrounds, animatedIds, mages, history, [u, selections, v, t]] = await Promise.all([
     obj.text(), backgroundOptions(env),
     approvedVideoIds(env.ART).catch(() => null),
     mageArt(env).catch(() => null),
+    artHistory(env).catch(() => null),
     env.DB.batch(queries.map((sql) => env.DB.prepare(sql))),
   ]);
   const selected = Object.fromEntries(selections.results.map((row) => [row.id, row]));
   // A collection can exceed D1's single-value limit; each item's reviewers remain one bounded value.
   const verdicts = (v?.results ?? []).map((r) => `${JSON.stringify(r.id)}:${r.people}`).join(",");
   // Joined as text so that the Worker does not parse 5 MB of JSON on each load.
-  return json(`{"me":${JSON.stringify(name)},"review_enabled":${reviewing},"catalog_version":${JSON.stringify(obj.httpEtag)},"config":${JSON.stringify(config(env))},"items":${items},"animated_ids":${JSON.stringify(animatedIds)},"mage_art":${JSON.stringify(mages)},"verdicts":{${verdicts}},"triage":${t?.results[0].j ?? "{}"},"updates":${u.results[0].j},"background_options":${JSON.stringify(reviewerBackgroundOptions(backgrounds, reviewing ? name : null))},"background_selections":${JSON.stringify(selected)}}`);
+  return json(`{"me":${JSON.stringify(name)},"review_enabled":${reviewing},"catalog_version":${JSON.stringify(obj.httpEtag)},"config":${JSON.stringify(config(env))},"items":${items},"animated_ids":${JSON.stringify(animatedIds)},"mage_art":${JSON.stringify(mages)},"art_history":${JSON.stringify(history)},"verdicts":{${verdicts}},"triage":${t?.results[0].j ?? "{}"},"updates":${u.results[0].j},"background_options":${JSON.stringify(reviewerBackgroundOptions(backgrounds, reviewing ? name : null))},"background_selections":${JSON.stringify(selected)}}`);
 }
 
 async function selectBackground(env, name, batch, catalog, at) {

@@ -195,6 +195,7 @@ body.artist .fl,body.artist #good,body.artist #fixbtn,body.artist #reasons,body.
  #tchips{flex-basis:100%}
  .progress{flex-basis:100%;margin-top:0}
 }
+#detail.showing-original :is(#bcompare,#bmessage,#dstatus,#dfinal,#reasons,#note,#reviewinfo,#dbtns){display:none}
 </style></head><body class="viewer">
 <header>
  <div class="row">
@@ -208,6 +209,7 @@ body.artist .fl,body.artist #good,body.artist #fixbtn,body.artist #reasons,body.
    <option value="combined">Combined</option><option value="character">Character only</option><option value="background">Background only</option>
   </select>
   <a id="all-art" href="/" hidden>All art</a>
+  <a id="art-archive" hidden>Art archive</a>
  </div>
  <details id="tools" class="review-only"><summary>Filters &amp; lists</summary><div class="row">
   <select id="type" aria-label="Character type"></select>
@@ -266,6 +268,7 @@ body.artist .fl,body.artist #good,body.artist #fixbtn,body.artist #reasons,body.
   <p id="dstatus" class="warn review-only"></p>
   <p id="dfinal" class="meta review-only" hidden></p>
   <span class="meta review-only">Tap the art to zoom to 100%.</span>
+  <div class="row" id="art-versions" aria-label="Art version" hidden></div>
   <div class="chips" id="layers"></div>
   <section id="dtraits" aria-labelledby="dtraits-title" hidden>
    <h3 id="dtraits-title">Traits</h3>
@@ -311,7 +314,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let TR={},TCOUNT={};
 const viewerTraitValues=new Map(),ANIMATED_TRAIT="Animated";
-let animatedIds=null,mageArt=null;
+let animatedIds=null,mageArt=null,artHistory=null,showOriginal=false;
 let inlineObserver=null,inlineVideos=[];
 let preloadTimer,preloadedThumbnails=new Map();
 const animationUrl=id=>"/animation/"+id+".mp4";
@@ -344,6 +347,7 @@ let DSEQ=null,ATAB="",ASHOW=0,AROWS=[];const ASTEP=60;
 // pull_update.py puts each update under a new key and records it in the item's v (images) and tv (thumbnails).
 // A prefix is used only in the exact shape pull_update.py writes, because URLs go into markup unescaped.
 const VPREFIX=/^r\/[0-9a-f]{16}\/$/,vp=p=>typeof p=="string"&&VPREFIX.test(p)?p:"";
+const originalPrefix=d=>vp(artHistory?.originals?.[d.id]);
 const selectedBackground = d => backgroundSelection(d, backgroundArchive, backgroundSelections);
 const backgroundVersion = id => backgroundSelections[id]?.seq || 0;
 const visibleBackground = (d, kind) => kind !== "character" && selectedBackground(d)?.choice === "previous"
@@ -433,6 +437,14 @@ function withAnimationTrait(item){
  const traits={...item.traits};
  delete traits[ANIMATED_TRAIT];
  if(approved)traits[ANIMATED_TRAIT]="Yes";
+ return {...item,traits};
+}
+function withOriginalTrait(item){
+ const archived=originalPrefix(item),category="Art History";
+ if(!archived&&!Object.hasOwn(item.traits||{},category))return item;
+ const traits={...item.traits};
+ delete traits[category];
+ if(archived)traits[category]="Yes";
  return {...item,traits};
 }
 const matchesTraits=(d,traits)=>traits.every(([k,v])=>d.traits?.[k]==v);
@@ -681,7 +693,7 @@ async function pageGood(){
  const f=$("filter").value;
  if(f=="todo"){compute();fillFilters();goPage(page)}else if(page>=pages()-1){fillFilters();render()}else{fillFilters();goPage(page+1)}
 }
-function openDetail(id,seq=null){DSEQ=seq;
+function openDetail(id,seq=null){DSEQ=seq;showOriginal=false;
  const d=byId[id];dLayer=REVIEW_ENABLED?"combined":$("view").value||"combined";const v=mine(id);dReasons=new Set(v?.reasons||[]);
  backgroundLayer="background";
  $("bcompare").open=false;
@@ -776,9 +788,18 @@ function detailTraitButtons(traits,count){
 }
 function paintDetail(){
  const id=$("detail").dataset.id,d=byId[id];
- const hasMageArt=Boolean(mageArtRoot(d));
+ const original=originalPrefix(d);
+ showOriginal=Boolean(original&&showOriginal);
+ $("detail").classList.toggle("showing-original",showOriginal);
+ $("art-versions").hidden=!original;
+ $("art-versions").innerHTML=original?[["current","Current"],["original","Original"]].map(([key,label])=>{
+  const active=(key==="original")===showOriginal;
+  return `<button data-version="${key}" class="${active?"on":""}" aria-pressed="${active}">${label}</button>`;
+ }).join(""):"";
+ const hasMageArt=!showOriginal&&Boolean(mageArtRoot(d));
  if(!hasMageArt&&(dLayer==="clean"||dLayer==="symbols"))dLayer="combined";
- const full=fullUrl(d,dLayer);
+ const full=showOriginal?fullUrl(d,dLayer,{v:{[dLayer]:original}}):fullUrl(d,dLayer);
+ $("dstill-title").textContent=showOriginal?"Original still":"Still photo";
  $("dimg").src=full;
  $("ddownload").href=full+"?download=1";
  const layers=[["combined","Combined"]];
@@ -842,9 +863,15 @@ async function init(){
  const r=await(await fetch("/data")).json();// Every ID goes into markup and URLs unescaped, so the page keeps only the five-digit IDs that the whole system uses.
  REVIEW_ENABLED=r.review_enabled===true;
  mageArt=r.mage_art;
+ artHistory=r.art_history;
+ const archive=artHistory?.archive;
+ if(typeof archive==="string"&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(archive)){
+  $("art-archive").href="/options/"+archive;
+  $("art-archive").hidden=false;
+ }
  document.body.classList.toggle("viewer",!REVIEW_ENABLED);
  animatedIds=Array.isArray(r.animated_ids)?new Set(r.animated_ids):null;
- items=(Array.isArray(r.items)?r.items:r.items.items).filter(d=>/^\d{5}$/.test(d.id)).map(withAnimationTrait);
+ items=(Array.isArray(r.items)?r.items:r.items.items).filter(d=>/^\d{5}$/.test(d.id)).map(d=>withOriginalTrait(withAnimationTrait(d)));
  ALL=r.verdicts;TRIAGE=r.triage;CATALOG=r.catalog_version;
  window.addEventListener("popstate",()=>goPage(pageFromUrl()??0,false));
  backgroundArchive=r.background_options||null;backgroundIds=new Set(backgroundArchive?.ids||[]);backgroundSelections=r.background_selections||{};
@@ -959,6 +986,16 @@ $("bview").onclick=()=>{backgroundLayer=backgroundLayer==="background"?"combined
 $("bchoose-previous").onclick=()=>chooseBackground("previous");
 $("bchoose-delivered").onclick=()=>chooseBackground("delivered");
 $("stage").onclick=()=>$("stage").classList.toggle("zoom");
+$("art-versions").onclick=e=>{
+ const version=e.target.dataset.version,id=$("detail").dataset.id;
+ if(!originalPrefix(byId[id])||(version!=="original"&&version!=="current"))return;
+ const original=version==="original";
+ if(showOriginal===original)return;
+ showOriginal=original;
+ paintDetail();
+ if(original)clearDetailAnimation();
+ else return loadDetailAnimation(id);
+};
 $("layers").onclick=e=>{if(e.target.dataset.l){dLayer=e.target.dataset.l;paintDetail()}};
 $("reasons").onclick=e=>{const r=e.target.dataset.r;if(r){dReasons.has(r)?dReasons.delete(r):dReasons.add(r);paintDetail()}};
 function selectDetailTrait(e){
@@ -990,6 +1027,7 @@ $("trait-done").onclick=()=>{
 };
 $("tchips").onclick=e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.all)return setTraits({});const next={...TR};delete next[b.dataset.k];setTraits(next)};
 const dSave=async(verdict)=>{
+ if(showOriginal)return;
  const id=$("detail").dataset.id,index=list.findIndex(d=>d.id==id);
  if(!await setV(id,verdict,verdict=="flag"?[...dReasons]:[],verdict=="clear"?"":$("note").value))return;
  if(verdict=="clear"){dReasons.clear();$("note").value="";paintDetail();return}
