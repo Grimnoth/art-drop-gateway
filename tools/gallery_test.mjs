@@ -120,6 +120,33 @@ test("only version-matched mages show the finished still and separate downloadab
   }
 });
 
+test("changing to a previous background closes the symbols view and uses the chosen still", async () => {
+  const base = "r/0123456789abcdef/";
+  const previous = { v: { character: "", background: "", combined: "" }, tv: "" };
+  const delivered = { v: { character: "", background: base, combined: base }, tv: base };
+  const g = gallery({
+    data: {
+      ...deliveryData,
+      items: [{ ...deliveryData.items[0], ...delivered, traits: { "Character Type": "Mage Female" } }],
+      mage_art: { revision: "fedcba9876543210", bases: { "00001": base } },
+      background_options: {
+        tag: "delivery-2026-11-21", ids: ["00001"], items: { "00001": { previous, delivered } },
+      },
+    },
+    backgroundResponse: {
+      catalog_version: "base", selection: { choice: "previous", seq: 1, at: 25, source: base },
+    },
+  });
+  await g.run("init()");
+  await g.run('openDetail("00001")');
+  g.node("layers").onclick({ target: { dataset: { l: "symbols" } } });
+  assert.equal(g.node("dimg").src, "/mage-art/fedcba9876543210/symbols.png");
+  await g.node("bchoose-previous").onclick();
+  assert.equal(g.node("dimg").src, "/full/00001/combined.png");
+  assert.equal(g.node("ddownload").href, "/full/00001/combined.png?download=1");
+  assert.doesNotMatch(g.node("layers").innerHTML, /Clean Still|Symbols/);
+});
+
 test("only an approved clip loads next to the still, and the next pirate clears the player", async () => {
   const calls = [];
   const g = gallery({
