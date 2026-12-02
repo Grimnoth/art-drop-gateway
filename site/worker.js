@@ -10,6 +10,7 @@ const THUMB = /^\/thumbs\/(\d{5})_(character|background|combined)\.webp$/;
 const FULL = /^\/full\/(\d{5})\/(character|background|combined)\.png$/;
 // Files that pull_update.py uploaded for one release. They are never overwritten.
 const VERSIONED = /^\/o\/(r\/[0-9a-f]{16}\/(?:Images\/ID(\d{5})\/\2__(character|background|combined)\.png|thumbs\/\d{5}_(?:character|background|combined)\.webp))$/;
+const MAGE_ART = /^\/(mage-art\/[0-9a-f]{16}\/(?:(\d{5})\/combined\.(png|webp)|symbols\.png))$/;
 const ANIMATION = /^\/animation\/(\d{5})\.mp4$/;
 const APPROVED_VIDEO_PREFIX = "approved-videos/";
 const OPTION_PAGE = /^\/options\/([A-Za-z0-9][A-Za-z0-9._-]{0,80})$/;
@@ -210,6 +211,17 @@ async function backgroundOptions(env) {
   return obj ? obj.json() : null;
 }
 
+async function mageArt(env) {
+  const obj = await env.ART.get("meta/mage-art.json");
+  if (!obj || obj.size > 64 * 1024) return null;
+  const art = await obj.json();
+  if (typeof art?.revision !== "string" || !/^[0-9a-f]{16}$/.test(art.revision) ||
+      !art.bases || typeof art.bases !== "object" || Array.isArray(art.bases)) return null;
+  const bases = Object.fromEntries(Object.entries(art.bases).filter(([id, base]) =>
+    ID.test(id) && typeof base === "string" && /^r\/[0-9a-f]{16}\/$/.test(base)));
+  return { revision: art.revision, bases };
+}
+
 function reviewerBackgroundOptions(archive, name) {
   if (!archive) return null;
   const { ids, items, tag, previousReviews } = archive;
@@ -231,16 +243,17 @@ async function data(env, name, reviewing) {
   if (!obj) throw new Error("meta/items.json is missing");
   const queries = [UPDATES_SQL, SELECTIONS_SQL];
   if (reviewing) queries.push(VERDICTS_SQL, TRIAGE_SQL);
-  const [items, backgrounds, animatedIds, [u, selections, v, t]] = await Promise.all([
+  const [items, backgrounds, animatedIds, mages, [u, selections, v, t]] = await Promise.all([
     obj.text(), backgroundOptions(env),
     approvedVideoIds(env.ART).catch(() => null),
+    mageArt(env).catch(() => null),
     env.DB.batch(queries.map((sql) => env.DB.prepare(sql))),
   ]);
   const selected = Object.fromEntries(selections.results.map((row) => [row.id, row]));
   // A collection can exceed D1's single-value limit; each item's reviewers remain one bounded value.
   const verdicts = (v?.results ?? []).map((r) => `${JSON.stringify(r.id)}:${r.people}`).join(",");
   // Joined as text so that the Worker does not parse 5 MB of JSON on each load.
-  return json(`{"me":${JSON.stringify(name)},"review_enabled":${reviewing},"catalog_version":${JSON.stringify(obj.httpEtag)},"config":${JSON.stringify(config(env))},"items":${items},"animated_ids":${JSON.stringify(animatedIds)},"verdicts":{${verdicts}},"triage":${t?.results[0].j ?? "{}"},"updates":${u.results[0].j},"background_options":${JSON.stringify(reviewerBackgroundOptions(backgrounds, reviewing ? name : null))},"background_selections":${JSON.stringify(selected)}}`);
+  return json(`{"me":${JSON.stringify(name)},"review_enabled":${reviewing},"catalog_version":${JSON.stringify(obj.httpEtag)},"config":${JSON.stringify(config(env))},"items":${items},"animated_ids":${JSON.stringify(animatedIds)},"mage_art":${JSON.stringify(mages)},"verdicts":{${verdicts}},"triage":${t?.results[0].j ?? "{}"},"updates":${u.results[0].j},"background_options":${JSON.stringify(reviewerBackgroundOptions(backgrounds, reviewing ? name : null))},"background_selections":${JSON.stringify(selected)}}`);
 }
 
 async function selectBackground(env, name, batch, catalog, at) {
@@ -376,6 +389,11 @@ export default {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff",
         });
+      }
+      if ((m = MAGE_ART.exec(path))) {
+        if (m[3] === "webp") return await object(req, env, m[1], "image/webp");
+        const filename = m[2] ? `${m[2]}__combined.png` : "mage-symbols.png";
+        return await object(req, env, m[1], "image/png", attachment(url, filename));
       }
       if ((m = THUMB.exec(path))) return await object(req, env, `thumbs/${m[1]}_${m[2]}.webp`, "image/webp");
       if ((m = FULL.exec(path))) return await object(req, env, `Images/ID${m[1]}/${m[1]}__${m[2]}.png`, "image/png", pngDownload(url, m[1], m[2]));

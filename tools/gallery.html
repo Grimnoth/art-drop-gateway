@@ -311,7 +311,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let TR={},TCOUNT={};
 const viewerTraitValues=new Map(),ANIMATED_TRAIT="Animated";
-let animatedIds=null;
+let animatedIds=null,mageArt=null;
 let inlineObserver=null,inlineVideos=[];
 let preloadTimer,preloadedThumbnails=new Map();
 const animationUrl=id=>"/animation/"+id+".mp4";
@@ -348,11 +348,23 @@ const selectedBackground = d => backgroundSelection(d, backgroundArchive, backgr
 const backgroundVersion = id => backgroundSelections[id]?.seq || 0;
 const visibleBackground = (d, kind) => kind !== "character" && selectedBackground(d)?.choice === "previous"
   ? backgroundOption(d, backgroundArchive).previous : d;
+function mageArtRoot(d){
+ const type=d.traits?.["Character Type"];
+ const base=vp(d.v?.combined),revision=mageArt?.revision;
+ if((type==="Mage Female"||type==="Mage Male")&&base&&mageArt?.bases?.[d.id]===base&&typeof revision==="string"&&/^[0-9a-f]{16}$/.test(revision))return "/mage-art/"+revision;
+ return "";
+}
 const thumbUrl=(d,k,art=visibleBackground(d,k))=>{
+ const mage=k==="combined"&&art===d&&mageArtRoot(d);
+ if(mage)return `${mage}/${d.id}/combined.webp`;
  const prefix=vp(art.tv);
  return prefix?`/o/${prefix}thumbs/${d.id}_${k}.webp`:`/thumbs/${d.id}_${k}.webp`;
 };
 const fullUrl=(d,k,art=visibleBackground(d,k))=>{
+ const mage=art===d&&mageArtRoot(d);
+ if(mage&&k==="combined")return `${mage}/${d.id}/combined.png`;
+ if(mage&&k==="symbols")return `${mage}/symbols.png`;
+ if(k==="clean")k="combined";
  const prefix=vp(art.v?.[k]);
  return prefix?`/o/${prefix}Images/ID${d.id}/${d.id}__${k}.png`:`/full/${d.id}/${k}.png`;
 };
@@ -766,7 +778,10 @@ function paintDetail(){
  const full=fullUrl(d,dLayer);
  $("dimg").src=full;
  $("ddownload").href=full+"?download=1";
- $("layers").innerHTML=["combined","character","background"].map(l=>`<button data-l="${l}" class="${l==dLayer?"on":""}">${l[0].toUpperCase()+l.slice(1)}</button>`).join("");
+ const layers=[["combined","Combined"]];
+ if(mageArtRoot(d))layers.push(["clean","Clean Still"],["symbols","Symbols"]);
+ layers.push(["character","Character"],["background","Background"]);
+ $("layers").innerHTML=layers.map(([id,label])=>`<button data-l="${id}" class="${id===dLayer?"on":""}">${label}</button>`).join("");
  const traits=Object.entries(d.traits||{});
  if(!REVIEW_ENABLED){
   $("dtraits").hidden=!traits.length;
@@ -823,6 +838,7 @@ function moreArtist(){
 async function init(){
  const r=await(await fetch("/data")).json();// Every ID goes into markup and URLs unescaped, so the page keeps only the five-digit IDs that the whole system uses.
  REVIEW_ENABLED=r.review_enabled===true;
+ mageArt=r.mage_art;
  document.body.classList.toggle("viewer",!REVIEW_ENABLED);
  animatedIds=Array.isArray(r.animated_ids)?new Set(r.animated_ids):null;
  items=(Array.isArray(r.items)?r.items:r.items.items).filter(d=>/^\d{5}$/.test(d.id)).map(withAnimationTrait);

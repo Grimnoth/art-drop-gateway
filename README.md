@@ -248,6 +248,18 @@ tools/upload-video.sh --delete 00042                 # rollback
 ```
 
 
+## Mage symbol stills
+
+For a mage with a matching entry in `meta/mage-art.json`, Combined opens the still with
+symbols. Clean Still and Symbols are separate views and downloads. The registry contains
+`revision` (16 lowercase hexadecimal characters) and `bases` (five-digit pirate IDs
+mapped to their clean combined revision prefixes).
+
+Upload `mage-art/<revision>/<ID>/combined.png`, `combined.webp` beside it, and the shared
+`mage-art/<revision>/symbols.png` to private R2 before switching the registry. Build new
+display files and switch the registry when changing a clean base. A missing or outdated
+entry falls back to the current clean art.
+
 ## Tests
 
 ```bash
