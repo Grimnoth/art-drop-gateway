@@ -392,7 +392,7 @@ export default {
       }
       if ((m = MAGE_ART.exec(path))) {
         if (m[3] === "webp") return await object(req, env, m[1], "image/webp");
-        const filename = m[2] ? `${m[2]}__combined.png` : "mage-symbols.png";
+        const filename = m[2] ? `${m[2]}__combined_with_symbols.png` : "mage-symbols.png";
         return await object(req, env, m[1], "image/png", attachment(url, filename));
       }
       if ((m = THUMB.exec(path))) return await object(req, env, `thumbs/${m[1]}_${m[2]}.webp`, "image/webp");

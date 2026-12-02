@@ -192,7 +192,7 @@ try {
   await test("mage media and its registry stay behind login and provide versioned still and symbol downloads", async () => {
     assert.deepEqual((await (await get("/data", ada)).json()).mage_art, mageCatalog);
     for (const [relative, type, filename] of [
-      ["00002/combined.png", "image/png", "00002__combined.png"],
+      ["00002/combined.png", "image/png", "00002__combined_with_symbols.png"],
       ["00002/combined.webp", "image/webp", null],
       ["symbols.png", "image/png", "mage-symbols.png"],
     ]) {
