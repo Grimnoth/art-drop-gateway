@@ -120,6 +120,41 @@ test("only version-matched mages show the finished still and separate downloadab
   }
 });
 
+test("the Original control switches the still and downloads without changing the current art or other pirates", async () => {
+  const base = "r/0123456789abcdef/";
+  const original = "r/abcdef0123456789/";
+  const g = gallery({ data: {
+    ...deliveryData, review_enabled: false,
+    items: [
+      { id: "00001", traits: { "Character Type": "Mage Male" }, v: { combined: base } },
+      { id: "00002" },
+    ],
+    mage_art: { revision: "fedcba9876543210", bases: { "00001": base } },
+    art_history: { archive: "shadow-originals", originals: { "00001": original } },
+  } });
+  await g.run("init()");
+  assert.equal(g.node("art-archive").href, "/options/shadow-originals");
+  assert.match(g.node("trait-groups").innerHTML, /Art History/);
+  await g.run('openDetail("00001")');
+  assert.equal(g.node("dimg").src, "/mage-art/fedcba9876543210/00001/combined.png");
+  assert.match(g.node("art-versions").innerHTML, />Original</);
+  const version = (name) => g.node("art-versions").onclick({ target: { dataset: { version: name } } });
+  const layer = (name) => g.node("layers").onclick({ target: { dataset: { l: name } } });
+  await version("original");
+  assert.equal(g.node("dimg").src, "/o/" + original + "Images/ID00001/00001__combined.png");
+  assert.doesNotMatch(g.node("layers").innerHTML, /Clean Still|Symbols/);
+  layer("character");
+  assert.equal(g.node("ddownload").href, "/o/" + original + "Images/ID00001/00001__character.png?download=1");
+  await version("current");
+  assert.equal(g.node("dimg").src, "/full/00001/character.png");
+  assert.match(g.node("layers").innerHTML, />Symbols</);
+  await version("original");
+  await g.run('openDetail("00002")');
+  assert.equal(g.node("art-versions").hidden, true);
+  assert.equal(g.node("dimg").src, "/full/00002/combined.png");
+  assert.deepEqual(g.writes, []);
+});
+
 test("changing to a previous background closes the symbols view and uses the chosen still", async () => {
   const base = "r/0123456789abcdef/";
   const previous = { v: { character: "", background: "", combined: "" }, tv: "" };
