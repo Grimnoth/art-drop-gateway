@@ -55,6 +55,15 @@ const V = "r/0123456789abcdef";
 wr("r2", "object", "put", "art-drop-gateway/meta/option-deliveries/synthetic-release.html", "--local", "--file", optionsPage);
 wr("r2", "object", "put", `art-drop-gateway/${V}/Images/ID00001/00001__character.png`, "--local", "--file", fakeFull);
 wr("r2", "object", "put", `art-drop-gateway/${V}/thumbs/00001_character.webp`, "--local", "--file", fakeThumb);
+const mageRevision = "fedcba9876543210";
+const mageRoot = "/mage-art/" + mageRevision;
+const mageCatalogFile = join(state, "mage-art.json");
+const mageCatalog = { revision: mageRevision, bases: { "00002": V + "/" } };
+writeFileSync(mageCatalogFile, JSON.stringify(mageCatalog));
+wr("r2", "object", "put", "art-drop-gateway/meta/mage-art.json", "--local", "--file", mageCatalogFile);
+for (const [relative, fixture] of [["00002/combined.png", fakeFull], ["00002/combined.webp", fakeThumb], ["symbols.png", fakeFull]]) {
+  wr("r2", "object", "put", "art-drop-gateway" + mageRoot + "/" + relative, "--local", "--file", fixture);
+}
 const startDev = () => spawn(W, ["dev", ...CONFIG, "--port", "8799", "--ip", "127.0.0.1", "--persist-to", state], { stdio: "ignore" });
 let dev = startDev();
 async function stopDev() {
@@ -179,6 +188,24 @@ try {
     const r = await get("/review-state.mjs", ada);
     assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
     assert.equal(r.headers.get("cache-control"), "no-store"); assert.match(await r.text(), /export function reviewStatus/);
+  });
+  await test("mage media and its registry stay behind login and provide versioned still and symbol downloads", async () => {
+    assert.deepEqual((await (await get("/data", ada)).json()).mage_art, mageCatalog);
+    for (const [relative, type, filename] of [
+      ["00002/combined.png", "image/png", "00002__combined_with_symbols.png"],
+      ["00002/combined.webp", "image/webp", null],
+      ["symbols.png", "image/png", "mage-symbols.png"],
+    ]) {
+      const path = mageRoot + "/" + relative + "?download=1";
+      assert.equal((await get(path)).status, 401);
+      const r = await get(path, ada);
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get("content-type"), type);
+      assert.equal(r.headers.get("content-disposition"), filename ? `attachment; filename="${filename}"` : null);
+      await r.arrayBuffer();
+    }
+    assert.equal((await get(mageRoot + "/meta/items.json", ada)).status, 404);
+    assert.equal((await get(mageRoot + "/00002/symbols.png", ada)).status, 404);
   });
   await test("art loads", async () => {
     const a = await get("/thumbs/00001_combined.webp", ada); assert.equal(a.status, 200); assert.equal(a.headers.get("content-type"), "image/webp");

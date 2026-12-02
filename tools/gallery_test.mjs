@@ -81,6 +81,72 @@ const deliveryData = {
   ],
 };
 
+test("only version-matched mages show the finished still and separate downloadable layers", async () => {
+  const root = "/mage-art/fedcba9876543210";
+  const base = "r/0123456789abcdef/";
+  const mage = { traits: { "Character Type": "Mage Male" }, v: { combined: base } };
+  const g = gallery({ data: {
+    ...deliveryData, review_enabled: false,
+    items: [
+      { ...mage, id: "00001" },
+      { ...mage, id: "00002", v: { combined: "r/aaaaaaaaaaaaaaaa/" } },
+      { id: "00003", traits: { "Character Type": "Human Male" }, v: { combined: base } },
+    ],
+    mage_art: { revision: "fedcba9876543210", bases: { "00001": base, "00002": base, "00003": base } },
+  } });
+  await g.run("init()");
+  assert(g.node("grid").innerHTML.includes(root + "/00001/combined.webp"));
+  assert(!g.node("grid").innerHTML.includes(root + "/00002/"));
+  assert(!g.node("grid").innerHTML.includes(root + "/00003/"));
+  await g.run('openDetail("00001")');
+  assert.equal(g.node("dimg").src, root + "/00001/combined.png");
+  assert.equal(g.node("ddownload").href, root + "/00001/combined.png?download=1");
+  assert.match(g.node("layers").innerHTML, />Clean Still</);
+  assert.match(g.node("layers").innerHTML, />Symbols</);
+  const pick = (layer) => g.node("layers").onclick({ target: { dataset: { l: layer } } });
+  for (const [mode, url] of [
+    ["clean", "/o/r/0123456789abcdef/Images/ID00001/00001__combined.png"],
+    ["symbols", root + "/symbols.png"],
+    ["combined", root + "/00001/combined.png"],
+  ]) {
+    pick(mode);
+    assert.equal(g.node("dimg").src, url);
+    assert.equal(g.node("ddownload").href, url + "?download=1");
+  }
+  for (const id of ["00002", "00003"]) {
+    await g.run(`openDetail("${id}")`);
+    assert.doesNotMatch(g.node("layers").innerHTML, /Clean Still|Symbols/);
+    assert(!g.node("dimg").src.startsWith(root));
+  }
+});
+
+test("changing to a previous background closes the symbols view and uses the chosen still", async () => {
+  const base = "r/0123456789abcdef/";
+  const previous = { v: { character: "", background: "", combined: "" }, tv: "" };
+  const delivered = { v: { character: "", background: base, combined: base }, tv: base };
+  const g = gallery({
+    data: {
+      ...deliveryData,
+      items: [{ ...deliveryData.items[0], ...delivered, traits: { "Character Type": "Mage Female" } }],
+      mage_art: { revision: "fedcba9876543210", bases: { "00001": base } },
+      background_options: {
+        tag: "delivery-2026-11-21", ids: ["00001"], items: { "00001": { previous, delivered } },
+      },
+    },
+    backgroundResponse: {
+      catalog_version: "base", selection: { choice: "previous", seq: 1, at: 25, source: base },
+    },
+  });
+  await g.run("init()");
+  await g.run('openDetail("00001")');
+  g.node("layers").onclick({ target: { dataset: { l: "symbols" } } });
+  assert.equal(g.node("dimg").src, "/mage-art/fedcba9876543210/symbols.png");
+  await g.node("bchoose-previous").onclick();
+  assert.equal(g.node("dimg").src, "/full/00001/combined.png");
+  assert.equal(g.node("ddownload").href, "/full/00001/combined.png?download=1");
+  assert.doesNotMatch(g.node("layers").innerHTML, /Clean Still|Symbols/);
+});
+
 test("only an approved clip loads next to the still, and the next pirate clears the player", async () => {
   const calls = [];
   const g = gallery({
