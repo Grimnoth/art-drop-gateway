@@ -1,5 +1,4 @@
-# Once a day, publish whatever changed in the artist's latest release to the review site.
-# Most days it finds nothing and ends in about a minute. Run it now from the Actions tab: "Run workflow".
+# Publish artwork from the Actions tab with "Run workflow".
 # Every setting is a repository secret, not a variable, because GitHub hides secret values in the public logs:
 #   DELIVERY_REPO          the artist's private repo, owner/name
 #   DELIVERY_REPO_TOKEN    a token that can read that repo's releases
@@ -9,8 +8,6 @@
 #   SITE_FIELDS_PY         optional: the contents of the project's tools/site_fields.py
 name: Pull the artist's art
 on:
-  schedule:
-    - cron: "17 9 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
